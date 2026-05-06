@@ -14,7 +14,7 @@ import py_trees
 import argparse
 import sys
 
-from senior_msg.msg import ImuMsg, Vison2Master, Master2llm
+from senior_msg.msg import ImuMsg, Vison2Master, Master2llm, Follow2Master
 
 from seniorcare_robot.conditions import (
     IsTalkRequested,
@@ -50,11 +50,18 @@ class StatePublisher(Node):
         self.vision_subscriber = self.create_subscription(
             Vison2Master, "vision2master", self.vision_callback, qos_realiable
         )
+        self.follow_subscriber = self.create_subscription(
+            Follow2Master, "follow2master", self.follow_callback, qos_realiable
+        )
         self.llm_subscriber = self.create_subscription(
             Master2llm, "llm2master", self.llm_callback, qos_realiable
         )
 
         self.tracking_mode = 1
+        self.follow_detected = False
+        self.follow_angle = 0.0
+        self.follow_distance = 0.0
+        self.last_follow_time = None
         self.pose_recog_requested = False
         self.talk_requested = False
 
@@ -76,7 +83,13 @@ class StatePublisher(Node):
         yaw = msg.yaw
 
     def vision_callback(self, msg):
-        self.tracking_mode = msg.mode
+        self.tracking_mode = msg.state
+
+    def follow_callback(self, msg):
+        self.follow_detected = msg.detected
+        self.follow_angle = msg.angle
+        self.follow_distance = msg.distance
+        self.last_follow_time = self.get_clock().now()
 
     def llm_callback(self, msg):
         self.tracking_mode = msg.mode
@@ -118,6 +131,7 @@ class StatePublisher(Node):
         )
         mode1_branch.add_children([
                 IsMode1Selected(self),
+                MoveToTarget(self),
 
         ])
         # Mode 2: Home monitoring
@@ -127,7 +141,7 @@ class StatePublisher(Node):
         mode2_branch.add_children(
             [
                 IsMode2Selected(self),
-                MoveToTarget(self),
+               
             ]
         )
 
