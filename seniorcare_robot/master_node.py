@@ -83,7 +83,7 @@ class StatePublisher(Node):
         yaw = msg.yaw
 
     def vision_callback(self, msg):
-        self.tracking_mode = msg.state
+        self.tracking_mode = 1 if msg.is_idle else 0
 
     def follow_callback(self, msg):
         self.follow_detected = msg.detected
