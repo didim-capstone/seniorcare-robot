@@ -14,7 +14,15 @@ import py_trees
 import argparse
 import sys
 
-from senior_msg.msg import ImuMsg, Vison2Master, Master2llm, Follow2Master
+
+from senior_msg.msg import ImuMsg, Vison2Master, Master2llm, Master2Base, Follow2Master, LLM2Master
+
+try:
+    from seniorcare_robot.base_commander import BaseCommander
+    _HAS_BASE_COMMANDER = True
+except ImportError:
+    BaseCommander = None
+    _HAS_BASE_COMMANDER = False
 
 from seniorcare_robot.conditions import (
     IsTalkRequested,
@@ -47,14 +55,12 @@ class StatePublisher(Node):
         # Subscribers
         self.imu_subscriber = self.create_subscription(
             ImuMsg, 'Imu', self.imu_callback, qos_realiable)
-        self.vision_subscriber = self.create_subscription(
-            Vison2Master, "vision2master", self.vision_callback, qos_realiable
-        )
+
         self.follow_subscriber = self.create_subscription(
             Follow2Master, "follow2master", self.follow_callback, qos_realiable
         )
         self.llm_subscriber = self.create_subscription(
-            Master2llm, "llm2master", self.llm_callback, qos_realiable
+            LLM2Master, "llm2master", self.llm_callback, qos_realiable
         )
 
         self.tracking_mode = 1
@@ -62,8 +68,36 @@ class StatePublisher(Node):
         self.follow_angle = 0.0
         self.follow_distance = 0.0
         self.last_follow_time = None
+        self.follow_detected = False
+        self.follow_angle = 0.0
+        self.follow_distance = 0.0
+        self.last_follow_time = None
         self.pose_recog_requested = False
         self.talk_requested = False
+        self.is_talk_requested = False
+        self.followme = False
+
+        # Vision parameter
+        self.detect_fall = False
+        self.person_dist = 999.0
+        self.person_visible = False
+        self.detected = False
+        self.angle = 999.0
+        self.distance = 999.0
+
+        # IMU 상태 (care_robot_control → Imu 토픽)
+        self.imu_roll = 0.0
+        self.imu_pitch = 0.0
+        self.imu_yaw = 0.0
+
+        # 목 모터 상태 (care_robot_control → neck_yaw_state / neck_yaw_target 토픽)
+        self.neck_yaw_state = 0.0
+        self.neck_yaw_target = 0.0
+
+        if _HAS_BASE_COMMANDER:
+            self.commander = BaseCommander(self.motor_pub)
+        else:
+            self.commander = None
 
         self.create_timer(0.01, self.tick_tree)
         self.tree = self.create_behavior_tree()
@@ -82,8 +116,6 @@ class StatePublisher(Node):
         pitch = msg.pitch
         yaw = msg.yaw
 
-    def vision_callback(self, msg):
-        self.tracking_mode = 1 if msg.is_idle else 0
 
     def follow_callback(self, msg):
         self.follow_detected = msg.detected
@@ -92,21 +124,35 @@ class StatePublisher(Node):
         self.last_follow_time = self.get_clock().now()
 
     def llm_callback(self, msg):
-        self.tracking_mode = msg.mode
+        self.is_talk_requested = msg.is_speak
+        self.followme = msg.followme_flag
 
     def tick_tree(self):
 
         self.tree.tick()
-        # self.tree_mode.tick()
+
+        if self.followme is False:
+            if self.detect_fall is True:
+                self.mode = RobotMode.EMERGENCY_MODE
+            else:
+                self.mode = RobotMode.PATROL_MODE
+        elif self.followme is True:
+            self.mode = RobotMode.FOLLOWING_MODE
+        else:#stop, init
+            pass
+
         self.get_logger().info(
-            f"[STATE] mode={self.tracking_mode}, "
-            f"talk={self.talk_requested}, "
+            f"is_speak={self.is_talk_requested}, "
+            f"followme={self.followme},"
             f"action={self.pose_recog_requested}, "
+            f"angle={self.follow_angle}, "
         )
 
         # self.jointstate_publisher.publish(dxl)
 
     def create_behavior_tree(self):
+        # mode setting(transition)
+
         # Event 2: Talk
         talk_branch = py_trees.composites.Sequence(name="TALK_BRANCH", memory=False)
         talk_branch.add_children(
@@ -121,8 +167,8 @@ class StatePublisher(Node):
         )
         action_recog_branch.add_children(
             [
-                IsPoseRecogRequested(self),
-                RunActionRecognition(self),
+                FollowingMode(self),#, self.mode),
+                TrackingPerson(self, self.commander),
             ]
         )
         # Mode 1: User Tracking
@@ -141,7 +187,7 @@ class StatePublisher(Node):
         mode2_branch.add_children(
             [
                 IsMode2Selected(self),
-               
+
             ]
         )
 

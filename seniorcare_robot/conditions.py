@@ -23,19 +23,16 @@ class IsPoseRecogRequested(py_trees.behaviour.Behaviour):
         return py_trees.common.Status.FAILURE
 
 
-class IsMode1Selected(py_trees.behaviour.Behaviour):
+class FollowingMode(py_trees.behaviour.Behaviour):
     def __init__(self, node: Node):
-        super().__init__(name="IsMode1Selected")
+        super().__init__(name="FollowingMode")
         self.node = node
 
     def update(self):
-        if self.node.tracking_mode == 1:
+        if self.node.mode == RobotMode.FOLLOWING_MODE:#visible and nearby
             print("Mode 1 selected: User Tracking")
-            return py_trees.common.Status.SUCCESS
-        if self.node.tracking_mode == 0:
-            print("Mode 0 selected: Don't follow me")
-            return py_trees.common.Status.FAILURE
-        return py_trees.common.Status.FAILURE
+            return py_trees.common.Status.SUCCESS #next step(=leaf node)
+        return py_trees.common.Status.FAILURE #go to first
 
 
 class IsMode2Selected(py_trees.behaviour.Behaviour):
@@ -44,6 +41,7 @@ class IsMode2Selected(py_trees.behaviour.Behaviour):
         self.node = node
 
     def update(self):
-        if self.node.tracking_mode == 2:
+        if self.node.mode == RobotMode.PATROL_MODE:  # not visible and not talk requested or dontfollow
+            print("Mode 1 selected: Don't follow me") #go to patrol mode
             return py_trees.common.Status.SUCCESS
-        return py_trees.common.Status.FAILURE
+        return py_trees.common.Status.FAILURE #go to first
