@@ -1,6 +1,8 @@
 import py_trees
 from rclpy.node import Node
 
+from .base_commander import BaseCommander
+
 class TryTalk(py_trees.behaviour.Behaviour):
     def __init__(self, node: Node):
         super().__init__(name="TryTalk")
@@ -287,7 +289,7 @@ class MoveToTarget(py_trees.behaviour.Behaviour):
 
 
 class MoveToHomeTarget(py_trees.behaviour.Behaviour):
-    def __init__(self, node: Node, commander: BaseCommander):
+    def __init__(self, node: Node):
         super().__init__(name="MoveToHomeTarget")
         self.node = node
         self.commander = commander
@@ -302,18 +304,22 @@ class MoveToHomeTarget(py_trees.behaviour.Behaviour):
         return py_trees.common.Status.RUNNING
 
 
-def MoveToLidarpos(py_trees.behaviour.Behaviour):
-    def __init__(self, node: Node, commander: BaseCommander):
+class MoveToLidarpos(py_trees.behaviour.Behaviour):
+    def __init__(self, node: Node):
         super().__init__(name="MoveToLidarpos")
         self.node = node
 
+    def initialise(self):
+        self.node.get_logger().info("[BT] MoveToHomeTarget initialise")
+
     def update(self):
+        #if person -> person x, elif home -> home_x
         arrived = self.move_to_target(
-            current_x=self.node.current_x,
-            current_y=self.node.current_y,
-            current_yaw=self.node.current_yaw,
-            target_x=self.node.home_x,
-            target_y=self.node.home_y,
+            current_x=self.node.robot_x,
+            current_y=self.node.robot_y,
+            current_yaw=self.node.yaw,
+            target_x=self.node.person_x,
+            target_y=self.node.person_y,
             angle_mode="ABSOLUTE",
             target_angle=0.0,
             arrive_threshold=0.10,
@@ -324,26 +330,12 @@ def MoveToLidarpos(py_trees.behaviour.Behaviour):
 
         return py_trees.common.Status.RUNNING
 
-    def move_to_target(self, current_x: float,
-        current_y: float,
-        current_yaw: float,
-        target_x: float,
-        target_y: float,
+    def move_to_target(self,
+        current_x: float, current_y: float, current_yaw: float,
+        target_x: float, target_y: float,
         angle_mode: str = "RELATIVE",
-        target_angle: float = 0.0,
-        dont_stop: bool = False,)->bool:
-        arrive_threshold = 0.10
-        """
-        C++ Player::moveToTarget()를 rclpy/py_trees용으로 변환한 함수.
+        target_angle: float = 0.0, dont_stop: bool = False, arrive_threshold : float = 0.10,)->bool:
 
-        angle_mode:
-            "ABSOLUTE" : target_angle을 절대 yaw 목표로 사용
-            "RELATIVE" : 이동 시작 yaw 기준 상대각 사용
-            "OPPONENT" : opponent_goal 방향으로 정렬
-        return:
-            True  = 도착 및 정렬 완료
-            False = 아직 이동/정렬 중
-        """
 
         self._ensure_move_to_target_state()
 
@@ -357,7 +349,7 @@ def MoveToLidarpos(py_trees.behaviour.Behaviour):
             self.node.get_logger().info("[MoveToHomeTarget] ARRIVE", throttle_duration_sec=1.0)
 
             if not self._move_stop_once:
-                self.commander.stop()
+                self.node.commander.stop()
                 self._move_stop_once = True
 
             if angle_mode == "ABSOLUTE":
@@ -366,21 +358,6 @@ def MoveToLidarpos(py_trees.behaviour.Behaviour):
             elif angle_mode == "RELATIVE":
                 target_angle = target_angle + self._ref_angle - current_yaw
 
-            elif angle_mode == "OPPONENT":
-                # 필요하면 self.opponent_goal = (x, y) 형태로 지정해두면 됨
-                opponent_goal = getattr(self, "opponent_goal", None)
-
-                if opponent_goal is None:
-                    self.commander.stop()
-                    return True
-
-                target_angle = self._calc_target_angle(
-                    opponent_goal[0],
-                    opponent_goal[1],
-                    current_x,
-                    current_y,
-                    current_yaw
-                )
 
             target_angle = self._normalize_angle(target_angle)
 
@@ -388,7 +365,7 @@ def MoveToLidarpos(py_trees.behaviour.Behaviour):
                 if dont_stop:
                     return True
 
-                self.commander.stop()
+                self.node.commander.stop()
                 return True
 
             return False

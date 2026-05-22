@@ -1,6 +1,15 @@
 import py_trees
 from rclpy.node import Node
 
+from enum import IntEnum
+
+class RobotMode(IntEnum):
+    INIT_MODE = 0
+    PATROL_MODE = 1
+    FOLLOWING_MODE = 2
+    EMERGENCY_MODE = 3
+    STOP_MODE = 4
+
 class IsTalkRequested(py_trees.behaviour.Behaviour):
     def __init__(self, node: Node):
         super().__init__(name="IsTalkRequested")
@@ -35,13 +44,13 @@ class FollowingMode(py_trees.behaviour.Behaviour):
         return py_trees.common.Status.FAILURE #go to first
 
 
-class IsMode2Selected(py_trees.behaviour.Behaviour):
+class PatrolMode(py_trees.behaviour.Behaviour):
     def __init__(self, node: Node):
-        super().__init__(name="IsMode2Selected")
+        super().__init__(name="PatrolMode")
         self.node = node
 
     def update(self):
         if self.node.mode == RobotMode.PATROL_MODE:  # not visible and not talk requested or dontfollow
-            print("Mode 1 selected: Don't follow me") #go to patrol mode
+            print("Mode 2 selected: Don't follow me") #go to patrol mode
             return py_trees.common.Status.SUCCESS
         return py_trees.common.Status.FAILURE #go to first

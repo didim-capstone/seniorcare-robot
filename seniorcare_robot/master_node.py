@@ -27,19 +27,23 @@ except ImportError:
 from seniorcare_robot.conditions import (
     IsTalkRequested,
     IsPoseRecogRequested,
-    IsMode1Selected,
-    IsMode2Selected,
+    FollowingMode,
+    PatrolMode,
+    RobotMode,
 )
 
 from seniorcare_robot.actions import (
     TryTalk,
     RunActionRecognition,
     MoveToTarget,
+    MoveToLidarpos,
 )
 
-class StatePublisher(Node):
+
+
+class MasterNode(Node):
     def __init__(self):
-        super().__init__('state_publisher')
+        super().__init__('master_node')
 
         qos_profile = QoSProfile(depth=10)
         qos_realiable = QoSProfile(history=QoSHistoryPolicy.KEEP_LAST,
@@ -47,9 +51,8 @@ class StatePublisher(Node):
                                    reliability=QoSReliabilityPolicy.BEST_EFFORT,
                                    durability=QoSDurabilityPolicy.VOLATILE)
 
-        self.state_publisher_ = self.create_publisher(Float64MultiArray, "state", qos_profile)
         self.jointstate_publisher = self.create_publisher(
-            Master2llm, "master2llm", qos_profile
+            Master2Base, "base_command", qos_realiable
         )
 
         # Subscribers
@@ -63,7 +66,7 @@ class StatePublisher(Node):
             LLM2Master, "llm2master", self.llm_callback, qos_realiable
         )
 
-        self.tracking_mode = 1
+        self.mode = RobotMode.PATROL_MODE
         self.follow_detected = False
         self.follow_angle = 0.0
         self.follow_distance = 0.0
@@ -85,17 +88,25 @@ class StatePublisher(Node):
         self.angle = 999.0
         self.distance = 999.0
 
+        # LiDAR Parameter
+        self.person_x = 0.0
+        self.person_y = 0.0
+        self.robot_x = 0.0
+        self.robot_y = 0.0
+
         # IMU 상태 (care_robot_control → Imu 토픽)
-        self.imu_roll = 0.0
-        self.imu_pitch = 0.0
-        self.imu_yaw = 0.0
+        self.roll = 0.0
+        self.pitch = 0.0
+        self.yaw = 0.0
+
+
 
         # 목 모터 상태 (care_robot_control → neck_yaw_state / neck_yaw_target 토픽)
         self.neck_yaw_state = 0.0
         self.neck_yaw_target = 0.0
 
         if _HAS_BASE_COMMANDER:
-            self.commander = BaseCommander(self.motor_pub)
+            self.commander = BaseCommander(self.jointstate_publisher)
         else:
             self.commander = None
 
@@ -112,9 +123,9 @@ class StatePublisher(Node):
         self.robot_y = msg.robot_y
 
     def imu_callback(self, msg):
-        roll = msg.roll
-        pitch = msg.pitch
-        yaw = msg.yaw
+        self.roll = msg.roll
+        self.pitch = msg.pitch
+        self.yaw = msg.yaw
 
 
     def follow_callback(self, msg):
@@ -151,51 +162,30 @@ class StatePublisher(Node):
         # self.jointstate_publisher.publish(dxl)
 
     def create_behavior_tree(self):
-        # mode setting(transition)
 
-        # Event 2: Talk
-        talk_branch = py_trees.composites.Sequence(name="TALK_BRANCH", memory=False)
-        talk_branch.add_children(
-            [
-                IsTalkRequested(self),
-                TryTalk(self),
-            ]
-        )
-        # Event 1: Action Recognition
-        action_recog_branch = py_trees.composites.Sequence(
-            name="ACTION_RECOG_BRANCH", memory=False
-        )
-        action_recog_branch.add_children(
-            [
-                FollowingMode(self),#, self.mode),
-                TrackingPerson(self, self.commander),
-            ]
-        )
         # Mode 1: User Tracking
         mode1_branch = py_trees.composites.Sequence(
             name="MODE1_TRACKING_BRANCH", memory=False
         )
         mode1_branch.add_children([
-                IsMode1Selected(self),
-                MoveToTarget(self),
+                FollowingMode(self),
+                MoveToTarget(self, ),
 
         ])
         # Mode 2: Home monitoring
         mode2_branch = py_trees.composites.Sequence(
-            name="MODE2_MONITORING_BRANCH", memory=False
+            name="MODE2_HOMEPATROL_BRANCH", memory=False
         )
         mode2_branch.add_children(
             [
-                IsMode2Selected(self),
-
+                PatrolMode(self),
+                MoveToLidarpos(self),
             ]
         )
 
         root = py_trees.composites.Selector(name="ROOT", memory=False)
         root.add_children(
             [
-                talk_branch,
-                action_recog_branch,
                 mode1_branch,
                 mode2_branch,
             ]
@@ -208,7 +198,7 @@ class StatePublisher(Node):
 
 def main(args=None):
     rclpy.init(args=args)
-    node = StatePublisher()
+    node = MasterNode()
 
     try:
         rclpy.spin(node)
